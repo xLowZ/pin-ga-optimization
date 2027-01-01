@@ -1,5 +1,1 @@
 numpy
-matplotlib
-plotly
-customtkinter
-tkinter

@@ -1,7 +1,5 @@
 # Project:
-tests/
 other/
-/.vscode
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -175,3 +173,17 @@ poetry.toml
 
 # LSP config files
 pyrightconfig.json
+
+# Local CPU calibration
+/.proteus/
+
+# Local settings, generated results and dashboard exports
+/src/config/user_inputs.json
+/src/config/results.json
+/proteus-*.csv
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProTεuS · Otimização genética</title>
+<link rel="icon" href="/icon.ico">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/surface.js"></script>
+<script defer src="/cpu.js"></script>
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><g transform="rotate(39 18 18)"><path d="M10 1C10 18 26 18 26 35M26 1C26 18 10 18 10 35M11 5H25M13 10H23M13 26H23M11 31H25"/></g></svg>ProTεuS</div>
+  <span class="subtitle">Otimização genética</span>
+  <span class="local"><i></i>Servidor local</span>
+  <button id="theme" title="Tema escuro" aria-label="Tema escuro" aria-pressed="false">
+    <svg class="moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>
+  </button>
+  <button id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Exportar CSV</button>
+</div></header>
+<main class="wrap">
+<form id="settings" class="panel">
+  <div class="row"><h2><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>Configuração</h2>
+  <button type="reset" title="Restaurar parâmetros iniciais" aria-label="Restaurar parâmetros iniciais" id="reset"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button></div>
+  <fieldset id="controls">
+    <h3>Funções de benchmark</h3>
+    <div id="choices"></div>
+    <h3>Parâmetros</h3>
+    <div class="grid">
+      <label>População<input required id="population" type="number" min="3" max="5000" value="100"></label>
+      <label>Gerações<input required id="generations" type="number" min="1" max="10000" value="150"></label>
+      <label>Dimensões<input required id="dimensions" type="number" min="1" max="100" value="2"></label>
+      <label>Testes por função<input required id="tests" type="number" min="1" max="30" value="3"></label>
+    </div>
+    <label class="switch"><input id="variable" type="checkbox">Mutação variável</label>
+    <div class="grid"><label id="rate">Mutação (%)<input id="mutation" type="number" required min="0" max="100" step="any" value="10"></label>
+    <label id="endLabel" hidden>Taxa final (%)<input id="final" type="number" required min="0" max="100" step="any" value="2"></label></div>
+    <label class="pace">Ritmo de execução
+      <select id="pace"><option value="0">Livre</option><option value="25">Até 25 gerações/s</option><option value="8">Até 8 gerações/s</option></select>
+    </label>
+    <label class="pace" title="Limite de testes independentes em paralelo">Tarefas de CPU
+      <select id="workers"><option value="0">Automático</option><option value="1">1 tarefa</option></select>
+    </label>
+    <button id="cpuProfile" type="button" aria-haspopup="dialog"><span>Perfil da CPU ›</span><span id="cpuHint">Consultando…</span></button>
+    <label class="switch"><input id="pausedStart" type="checkbox">Iniciar pausado</label>
+  </fieldset>
+  <button id="start"><svg viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Executar</button>
+
+  <div id="error" role="alert"></div>
+</form>
+<section id="report">
+  <div class="row title"><h1>Resultados</h1><span id="status" role="status">Pronto</span></div>
+  <div id="summary"></div>
+  <progress max="1" value="0" hidden></progress>
+  <nav id="tabs" aria-label="Resultados por função"></nav>
+  <div id="metrics" class="panel"></div>
+  <section id="landscape" class="panel">
+    <div class="row tools">
+      <h2><svg viewBox="0 0 24 24"><path d="M12 2 2 8v9l10 5 10-5V8L12 2ZM2 8l10 5 10-5M12 13v9"/></svg>População <span id="viewName">3D</span></h2>
+      <div class="tools">
+        <select id="function3d" aria-label="Função da superfície"></select>
+        <select id="trial3d" aria-label="Teste exibido"></select>
+        <button id="expand" title="Tela cheia" aria-label="Tela cheia"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+      </div>
+    </div>
+    <div id="execution" hidden>
+      <span id="runState" role="status"></span>
+      <div class="tools">
+        <button id="pause" type="button">Pausar</button>
+        <button id="step" type="button" disabled>+1 geração</button>
+        <button id="stop" type="button">Interromper</button>
+      </div>
+    </div>
+    <div class="scene">
+      <canvas id="surface" tabindex="0" aria-label="Gráfico da função e da população. Arraste ou use as setas para girar."></canvas>
+      <div class="camera">
+        <button id="plus" title="Aproximar" aria-label="Aproximar">+</button>
+        <button id="minus" title="Afastar" aria-label="Afastar">−</button>
+        <button id="home" title="Restaurar câmera" aria-label="Restaurar câmera"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>
+        <button id="focus" hidden title="Ampliar a região do mínimo de Easom">π</button>
+      </div>
+      <div id="probe" hidden></div>
+      <div id="surfaceKey"><span>Fitness</span><span id="high"></span><i></i><span id="low"></span></div>
+    </div>
+    <div class="info tools">
+      <span class="tag"><i class="member"></i><span id="members"></span></span>
+      <span class="tag"><i class="winner"></i><span id="best3d"></span></span>
+      <span id="instruction">Arraste para girar · Shift + arraste para mover</span>
+    </div>
+    <div id="timeline" class="tools">
+      <button id="play" title="Reproduzir gerações" aria-label="Reproduzir gerações">▶</button>
+      <input id="seek" type="range" min="0" max="1" value="0" aria-label="Geração da população">
+      <span id="generation"></span>
+      <button id="live" hidden>Ao vivo</button>
+    </div>
+    <div id="note"></div>
+  </section>
+  <section class="panel chart">
+    <div class="row"><h2><svg viewBox="0 0 24 24"><path d="M3 3v18h18M6 6l5 6 4-3 6 8"/></svg>Convergência</h2>
+      <select id="scale" aria-label="Escala do gráfico"><option value="linear">Linear</option><option value="log">Logarítmica ±</option></select>
+    </div>
+    <div class="axis">Melhor fitness</div>
+    <div class="plot"><canvas id="plot" aria-label="Melhor fitness por geração"></canvas><div id="tip" hidden></div></div>
+    <div class="axis center">Geração</div>
+    <div id="legend"></div>
+  </section>
+  <section class="panel results">
+    <div class="row"><h2>Testes</h2><span id="count"></span></div>
+    <div class="scroll"><table><thead><tr><th>Teste</th><th>Geração</th><th>Fitness</th><th>Coordenadas</th><th>Tempo</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</section>
+</main>
+<dialog id="cpuDialog" class="panel" aria-labelledby="cpuHeading">
+  <div class="row">
+    <h2 id="cpuHeading">Benchmark da CPU</h2>
+    <button id="cpuClose" aria-label="Fechar">×</button>
+  </div>
+  <div class="cpuHardware">
+    <b id="cpuModel"></b>
+    <div id="cpuSpecs"></div>
+  </div>
+  <div id="cpuWorking" hidden>
+    <div class="row"><b>Medindo o paralelismo</b><b id="cpuPercent"></b></div>
+    <progress id="cpuProgress" aria-label="Calibração da CPU" max="1" value="0"></progress>
+    <span id="cpuDetail"></span>
+    <p>O ProTεuS compara cinco cenários com Rastrigin. O perfil fica salvo neste computador. Você pode repetir o teste depois.</p>
+  </div>
+  <div id="cpuResults" hidden>
+    <label class="row">População × dimensões<select id="cpuCase"></select></label>
+    <div class="row cpuAxis"><span>Paralelismo</span><span>Gerações/s somadas</span></div>
+    <div id="cpuBars"></div>
+    <p id="cpuTip"></p>
+    <p>Mediana de três rodadas com Rastrigin. A escolha considera o último grupo de testes e prioriza menos tarefas em diferenças de até 5% no tempo estimado.</p>
+    <div id="cpuDate"></div>
+  </div>
+  <p id="cpuMessage" role="status"></p>
+  <button id="calibrate">Calibrar CPU</button>
+</dialog>
+</body></html>

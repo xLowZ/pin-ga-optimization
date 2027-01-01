@@ -1,366 +1,102 @@
-#########################################################
-#                                                       #
-#    File containing the core of the Genetic Algorithm  #
-#                                                       #
-#    Functions for:                                     #
-#                                                       #
-#        Initialization;                                #
-#        Selection;                                     #
-#        Crossover;                                     #
-#        Find best;                                     #
-#        Create new generation;                         #
-#                                                       #
-#########################################################
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-
-import sys
-import os
-
-sys.path.append(os.path.dirname(os.path.dirname(__file__)))
-
-from algorithm import Solution
-from utils import *
+from algorithm.solution import Solution, limits
+from utils import RASTRIGIN, ACKLEY, EASOM, MCCORMICK, TOURNAMENT, FPS, ONE, TWO, BOUNDS
 import numpy as np
 
 
-# -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-# --- Initialization ---
-
 def initialization(pop_size: int, *, nDimensions: int, target_fnc: int) -> list[Solution]:
-    """
-        Genetic Algorithm initialization function.
+    if target_fnc not in range(len(BOUNDS)):
+        raise ValueError("Unknown benchmark")
+    if pop_size < 3:
+        raise ValueError("Tournament selection requires at least 3 individuals")
+    if nDimensions < 1 or (target_fnc == ACKLEY and nDimensions < 2):
+        raise ValueError("Use at least one dimension, or at least two for Ackley")
+    if target_fnc in (EASOM, MCCORMICK) and nDimensions != 2:
+        raise ValueError("Easom and McCormick require exactly two dimensions")
 
-    Args:
-        pop_size (int): Size of the population
-        nDimensions (int): Number of dimensions
-        target_fnc (int): Aimed Function
+    low, high = limits(target_fnc)
+    population = []
+    for genes in np.random.uniform(low, high, size=(pop_size, nDimensions)):
+        individual = Solution(genes)
+        individual.calc_fitness(target_fnc)
+        population.append(individual)
+    return population
 
-    Returns:
-        list[Solution]: Initial population of individuals (solutions | chromosomes)
-    """
 
-    initial_population: list[Solution] = []
-
-    if target_fnc in (RASTRIGIN, ACKLEY, SPHERE, EASOM):
-        # Create solutions in target function bounds range
-        for _ in range(pop_size):
-
-            new_solution = Solution(np.random.uniform(low=BOUNDS[target_fnc][LOWER], high=BOUNDS[target_fnc][HIGHER], size=nDimensions))
-
-            new_solution.calc_fitness(target_fnc)
-
-            initial_population.append(new_solution)
-
-        # initial_population = [Solution(np.random.uniform(low=BOUNDS[target_fnc][LOWER], high=BOUNDS[target_fnc][HIGHER], size=nDimensions)) for _ in range(pop_size)]
-
-    elif target_fnc == MCCORMICK:
-        # Create solutions in McCormick function bounds range
-        for _ in range(pop_size):
-            
-            x = np.random.uniform(low=BOUNDS[MCCORMICK][LOWER][LOWER], high=BOUNDS[MCCORMICK][LOWER][HIGHER])
-            y = np.random.uniform(low=BOUNDS[MCCORMICK][HIGHER][LOWER], high=BOUNDS[MCCORMICK][HIGHER][HIGHER])
-            
-            new_solution = Solution([x, y])
-
-            new_solution.calc_fitness(MCCORMICK) 
-
-            initial_population.append(new_solution)
-
-    else:
-        raise ValueError("Could not find function")        
-
-    return initial_population
-
-# -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-# --- Selection ---
-
-def selection(population: list[Solution], pop_size: int, *, mode=TOURNAMENT) -> Solution: 
-    """
-        Select parents for crossover.
-
-        Tournament selection and Fitness Proportionate Selection ( AKA Roulette Wheel Selection).
-
-    Args:
-        population (list[Solution]): Population of individuals.
-        pop_size (int): Population size.
-        mode (_type_, optional): Selection of the selection method. Defaults to TOURNAMENT.
-
-    Returns:
-        Solution: Selected solution for crossover.
-    """
-
+def selection(population: list[Solution], pop_size: int, *, mode=TOURNAMENT) -> Solution:
+    if len(population) != pop_size:
+        raise ValueError("Population size mismatch")
     if mode == TOURNAMENT:
-        
-        # Should be 2 or 3
-        nCandidates: int = 3
-        
-        # Random selection of indices
-        selected: list[int] = np.random.choice(range(0, pop_size), nCandidates, replace=False) # Replace=False -> No repeated numbers
-
-        # Separate the selected
-        candidates: list[Solution] = [ population[i] for i in selected ]
-
-        # Select the best candidate by fitness
-        winner: Solution = min(candidates, key=lambda sol: sol.get_fitness())
-        
-        return winner
-
-    elif mode == FPS: # bug com EASOM: divisão por 0
-        
-        # Get total fitness 
-        total_fitness: float = sum( (1.0 / ind.get_fitness()) for ind in population ) 
-
-        # Get each individual probability
-        probabilities: list[float] = [ ((1.0 / ind.get_fitness()) / total_fitness) for ind in population ] 
-
-        # Make the roulette 
-        roulette: list[float] = np.cumsum(probabilities)
-
-        # Select a radom number for wheel
-        magic_num: float = np.random.rand()
-
-        # Find and return the selected solution
-        for i, chances in enumerate(roulette):
-            if magic_num < chances:
-                return population[i]
+        indices = np.random.choice(pop_size, 3, replace=False)
+        return min(population[i] for i in indices)
+    if mode == FPS:
+        # Shift costs for minimization, including zero and negative values.
+        costs = np.array([item.get_fitness() for item in population])
+        weights = costs.max() - costs
+        if weights.max() == 0:
+            return population[np.random.randint(pop_size)]
+        return population[np.random.choice(pop_size, p=weights / weights.sum())]
+    raise ValueError("Unknown selection mode")
 
 
-# -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-# --- Crossover ---
-
-def crossover(first_parent: Solution, second_parent: Solution, *, nPoints=ONE) -> tuple[Solution, Solution]: 
-    """
-        Crossover function to generate new solutions.
-
-    Args:
-        first_parent (Solution): Parent for crossover
-        second_parent (Solution): Parent for crossover
-        nPoints (_type_, optional): Crossover function version. Defaults to ONE.
-
-    Returns:
-        Two child solutions.
-    """
-
-    first_parent_genes = first_parent.get_genes()
-    second_parent_genes = second_parent.get_genes()
-
-    if len(first_parent) == 2:
-
-        part1: int = np.random.randint(0, 2)
-        part2: int = np.random.randint(0, 2)
-
-        first_child_genes: list[float] = [first_parent_genes[0] if part1 == 0 else first_parent_genes[1],
-                                          second_parent_genes[0] if part2 == 0 else second_parent_genes[1]]
-        
-        second_child_genes: list[float] = [second_parent_genes[0] if part1 == 0 else second_parent_genes[1],
-                                           first_parent_genes[0] if part2 == 0 else first_parent_genes[1]]
-
-
-    # One point crossover
-    elif nPoints == ONE:
-            
-        point = np.random.randint(1, len(first_parent))
-
-        first_child_genes = np.concatenate([first_parent_genes[:point], second_parent_genes[point:]])
-        second_child_genes = np.concatenate([second_parent_genes[:point], first_parent_genes[point:]])
-
-
-    # Two points crossover
-    elif nPoints == TWO:
-
-        first_point, second_point = sorted(np.random.choice(range(1, len(first_parent)), 2, replace=False))
-
-        first_child_genes = np.concatenate([first_parent_genes[:first_point],
-                                            second_parent_genes[first_point:second_point],
-                                            first_parent_genes[second_point:]])
-                                           
-        second_child_genes = np.concatenate([second_parent_genes[:first_point],
-                                             first_parent_genes[first_point:second_point],
-                                             second_parent_genes[second_point:]])
-
-
+def crossover(first_parent: Solution, second_parent: Solution, *, nPoints=ONE) -> tuple[Solution, Solution]:
+    size = len(first_parent)
+    if size != len(second_parent) or size < 1:
+        raise ValueError("Parents must have the same positive dimension")
+    a, b = first_parent.get_genes(), second_parent.get_genes()
+    if nPoints == ONE:
+        if size == 1:
+            # A single coordinate has no cut point. Blend the two values.
+            alpha = np.random.rand()
+            return Solution(alpha*a + (1-alpha)*b), Solution(alpha*b + (1-alpha)*a)
+        start, stop = np.random.randint(1, size), size
+    elif nPoints == TWO and size >= 3:
+        start, stop = sorted(np.random.choice(size - 1, 2, replace=False) + 1)
     else:
-        raise ValueError("nPoints must be ONE or TWO")
+        raise ValueError("Two-point crossover requires at least three dimensions")
+    a[start:stop], b[start:stop] = b[start:stop].copy(), a[start:stop].copy()
+    return Solution(a), Solution(b)
 
 
-    first_child  = Solution(first_child_genes)
-    second_child = Solution(second_child_genes)
-
-    return first_child, second_child
+def find_best(population: list[Solution]) -> Solution:
+    return min(population)
 
 
-# -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-# --- Find Best ---
-
-def find_best(population: list[Solution]) -> Solution: 
-    """
-        Find and return the best solution of the generation, for elitism. 
-
-    Args:
-        population (list[Solution]): Current population of solutions.
-
-    Returns:
-        Solution: Best solution of the generation.
-    """
-
-    # assert all(isinstance(ind, Solution) for ind in population), "Population contains non-Solution elements"
-    # assert all(ind is not None for ind in population), "Population contains None elements"
-
-
-    return min(population, key=lambda sol: sol.get_fitness())
-
-
-# -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-# --- Create New Generation ---
-
-def create_new_gen(prev_gen: list[Solution], mutation_rate: float, pop_size: int, target_fnc: int, ms: float = 0.2) -> list[Solution]: 
-    """
-        Generate new solutions an keeps the best solution from previous generation.
-
-    Args:
-        prev_gen (list[Solution]): Previous population of solutions.
-        mutation_rate (float): Mutation rate.
-        target_fnc (int): Current target function.
-        ms (float): Mutation strength.
-
-    Returns:
-        list[Solution]: A new population of solutions.
-    """
-
-    # Elitism: Keep the best solution of the last generation
-    new_generation = [find_best(prev_gen)] 
-    
-
-    if len(prev_gen[0]) > 1:
-    # Uses two solutions to create two new solutions. Therefore, only half iterations will be required
-        for _ in range ( len(prev_gen) // 2 ):
-            first_parent  = selection(prev_gen, pop_size, mode=TOURNAMENT)
-            second_parent = selection(prev_gen, pop_size, mode=TOURNAMENT)   
-
-            first_child, second_child = crossover(first_parent, second_parent, nPoints=ONE)
-
-            # Mutation
+def _next_generation(prev_gen, mutation_rate, pop_size, target_fnc, elite_count, strength):
+    if len(prev_gen) != pop_size or pop_size < 3:
+        raise ValueError("Expected a complete population of at least 3 individuals")
+    if not 0 <= mutation_rate <= 1:
+        raise ValueError("Mutation rate must be between 0 and 1")
+    generation = sorted(prev_gen)[:elite_count]
+    while len(generation) < pop_size:
+        parents = [selection(prev_gen, pop_size) for _ in range(2)]
+        for child in crossover(*parents):
             if np.random.rand() < mutation_rate:
-                first_child.mutate(mutation_strength=ms)
-            if np.random.rand() < mutation_rate:
-                second_child.mutate(mutation_strength=ms)
-
-            # Evaluate the new solutions
-            first_child.calc_fitness(target_fnc)
-            second_child.calc_fitness(target_fnc)
-
-            new_generation.append(first_child)        
-            new_generation.append(second_child) 
-
-    else:
-
-        fitness = np.array([sol.get_fitness() for sol in prev_gen])
-
-        selected_indices = np.argsort(fitness)[:pop_size // 2]
-        selected = [prev_gen[i] for i in selected_indices]
-
-        offspring = []
-        for nInd in selected:
-            new_solution = Solution(np.random.uniform(low=BOUNDS[target_fnc][LOWER], high=BOUNDS[target_fnc][HIGHER], size=1))
-
-            new_solution.calc_fitness(target_fnc)
-
-            offspring.append(new_solution)
-
-        # Mutation
-        if np.random.rand() < mutation_rate:
-            inds = np.random.choice(range(len(offspring)), int(len(offspring) / 4), replace=False)
-            for i in inds:
-                offspring[i].mutate(mutation_strength=0.2)        
-                offspring[i].calc_fitness(target_fnc)        
-
-        new_generation = selected + offspring
-
-        # Ensure that the new population has the correct size
-        if len(new_generation) > pop_size:
-            new_generation = new_generation[:pop_size]   
+                child.mutate(strength, target_fnc=target_fnc)
+            else:
+                child.calc_fitness(target_fnc)
+            generation.append(child)
+            if len(generation) == pop_size:
+                break
+    return generation
 
 
-    return new_generation         
+def create_new_gen(prev_gen, mutation_rate, pop_size, target_fnc):
+    return _next_generation(prev_gen, mutation_rate, pop_size, target_fnc, 1, 0.2)
 
 
-def VAR_create_new_gen(prev_gen: list[Solution], mutation_rate: float, pop_size: int, target_fnc: int, ms: float = 0.2, elite_fraction: float = 0.05) -> list[Solution]: 
-    """
-        Generate new solutions and keep the best solutions from the previous generation.
-
-    Args:
-        prev_gen (list[Solution]): Previous population of solutions.
-        mutation_rate (float): Mutation rate.
-        pop_size (int): Population size.
-        target_fnc (int): Current target function.
-        ms (float): Mutation strength.
-        elite_fraction (float): Fraction of the best solutions to keep as elite.
-
-    Returns:
-        list[Solution]: A new population of solutions.
-    """
-
-    # Determine number of elite solutions to keep
-    num_elites = max(1, int(elite_fraction * pop_size))
-    
-    # Sort previous generation by fitness
-    sorted_prev_gen = sorted(prev_gen, key=lambda sol: sol.get_fitness())
-    
-    # Elitism: Keep the best solutions from the last generation
-    new_generation = sorted_prev_gen[:num_elites]
-
-    while len(new_generation) < pop_size:
-        first_parent = selection(prev_gen, pop_size, mode=TOURNAMENT)
-        second_parent = selection(prev_gen, pop_size, mode=TOURNAMENT)
-
-        if len(prev_gen[0]) > 1:
-            first_child, second_child = crossover(first_parent, second_parent, nPoints=ONE)
-
-            # Mutation
-            if np.random.rand() < mutation_rate:
-                first_child.mutate(mutation_strength=ms)
-            if np.random.rand() < mutation_rate:
-                second_child.mutate(mutation_strength=ms)
-
-            # Evaluate the new solutions
-            first_child.calc_fitness(target_fnc)
-            second_child.calc_fitness(target_fnc)
-
-            new_generation.append(first_child)
-            new_generation.append(second_child)
-            
-        else:
-            fitness = np.array([sol.get_fitness() for sol in prev_gen])
-
-            selected_indices = np.argsort(fitness)[:pop_size // 2]
-            selected = [prev_gen[i] for i in selected_indices]
-
-            offspring = []
-            for nInd in selected:
-                new_solution = Solution(np.random.uniform(low=BOUNDS[target_fnc][LOWER], high=BOUNDS[target_fnc][HIGHER], size=1))
-
-                new_solution.calc_fitness(target_fnc)
-
-                offspring.append(new_solution)
-
-            if np.random.rand() < mutation_rate:
-                inds = np.random.choice(range(len(offspring)), int(len(offspring) / 4), replace=False)
-                for i in inds:
-                    offspring[i].mutate(mutation_strength=ms)        
-                    offspring[i].calc_fitness(target_fnc)     
-
-            new_generation = selected + offspring
-
-            # Ensure that the new population has the correct size
-            if len(new_generation) > pop_size:
-                new_generation = new_generation[:pop_size]
-
-    return new_generation
+def VAR_create_new_gen(prev_gen, mutation_rate, pop_size, target_fnc, elite_fraction=0.05):
+    if not 0 <= elite_fraction <= 1:
+        raise ValueError("Elite fraction must be between 0 and 1")
+    elite_count = max(1, int(elite_fraction * pop_size))
+    return _next_generation(prev_gen, mutation_rate, pop_size, target_fnc, elite_count, 0.5)
 
 
-# -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 
-# -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 # --- Test Functions ---
 
 def tests() -> None:
@@ -426,7 +162,7 @@ def test_cross():
 
     filho1, filho2 = crossover(pai1, pai2)
 
-    filho1 = Solution(filho1)
+    return filho1, filho2
 
 
 def easomT():
@@ -445,7 +181,7 @@ def easomT():
 
     pop.append(best)
 
-    melhor = find_best(pop, EASOM)
+    melhor = find_best(pop)
 
     pai1 = selection(pop, population_size)    
     pai2 = selection(pop, population_size)
