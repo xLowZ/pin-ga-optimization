@@ -1,20 +1,19 @@
 import sys
 import os
 import json
-import subprocess
-import multiprocessing
 
 sys.path.insert(0, os.path.abspath(os.curdir))
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), 'src')))
 
 import numpy as np
 import time
-
-import matplotlib.pyplot as plt
+#import matplotlib.pyplot as plt
 
 # from benchmark import *
-from utils import RASTRIGIN, ACKLEY, SPHERE, EASOM, MCCORMICK, eval_GA, conversion_visualization
+from utils import RASTRIGIN, ACKLEY, SPHERE, EASOM, MCCORMICK
 from algorithm import *
+
 
 def timer(elapsed_time: float) -> None:
     """
@@ -34,159 +33,212 @@ def timer(elapsed_time: float) -> None:
         print(f"Time: {hours} hours, {minutes} minutes and {seconds:.1f} seconds")
 
 
-def genetic_algorithm(*, nIterations: int, pop_size: int, mutation_rate: float, target_function: int, dimensions: int) -> tuple[Solution, float]:
+# def plot_fitness_classification(classification: list[int]) -> None:
+#     """
+#         Plot a pie chart of the fitness classification.
 
-    best_solutions_per_generation = []
+#     Args:
+#         classification (list[int]): List with the count of solutions in each classification.
+#     """
+#     labels = ['Excellent', 'Good', 'Average', 'Poor']
+#     colors = ['#ff9999','#66b3ff','#99ff99','#ffcc99']
 
-    population: list[Solution] = initialization(pop_size, nDimensions=dimensions, target_fnc=target_function)
-
-    for generation in range(nIterations):
-
-        # population = VAR_create_new_gen(population, mutation_rate, pop_size, target_function)
-        population = create_new_gen(population, mutation_rate, pop_size, target_function)
-
-        print(f"{generation+1}. Generation -->> Fitness --> {population[0].get_fitness()}")
-
-        best_solutions_per_generation.append(population[0].get_fitness())
-
-    return population[0], best_solutions_per_generation
-
+#     plt.figure(figsize=(8, 8))
+#     plt.pie(classification, labels=labels, colors=colors, autopct='%1.1f%%', startangle=140)
+#     plt.title('Fitness Classification')
+#     plt.axis('equal')  # Equal aspect ratio ensures that pie is drawn as a circle.
+#     plt.show()
 
 
-def msGA(*, nIterations: int, pop_size: int, mutation_rate: float, final_mutation_rate: float=0.01, ms_rate: float=0.2, final_ms_rate: float=0.0001, target_function: int, dimensions: int) -> Solution:
+def classify_fitness(solutions: list[Solution], target_fnc: int) -> list[int]:
+    """
+        Classify the fitness value of the solutions.
 
-    best_solutions_per_generation = []
+        Args:
+            solutions (list[Solution]): List of solutions.
 
-    population: list[Solution] = initialization(pop_size, nDimensions=dimensions, target_fnc=target_function)
+        Returns:
+            list[int]: List with the count of solutions in each classification.
+    """
 
-    for generation in range(nIterations):
-
-        def linear_decay(initial_rate, final_rate):
-            return initial_rate - (generation / nIterations) * (initial_rate - final_rate)
-
-        current_mutation_rate = linear_decay(mutation_rate, final_mutation_rate)
-        mutation_strength = linear_decay(ms_rate, final_ms_rate)
-
-        # population = VAR_create_new_gen(population, current_mutation_rate, pop_size, target_function, mutation_strength)
-        population = create_new_gen(population, current_mutation_rate, pop_size, target_function, mutation_strength)
-
-        print(f"{generation+1}. Generation -->> Fitness --> {population[0].get_fitness()}")
-
-        best_solutions_per_generation.append(population[0].get_fitness())
-
-    return population[0], best_solutions_per_generation
-
+    # Compare absolute error against the benchmark minimum.
+    minima = {RASTRIGIN: 0, ACKLEY: 0, SPHERE: 0, EASOM: -1,
+              MCCORMICK: -np.pi / 3 - np.sqrt(3) / 2}
+    optimum = minima[target_fnc]
+    classification = [0, 0, 0, 0]
+    for solution in solutions:
+        error = abs(solution.get_fitness() - optimum)
+        category = int(np.searchsorted([1e-9, 1e-7, 1e-5], error, side="right"))
+        classification[category] += 1
+    return classification
 
 
-def run_ga(params):
-    benchmark, population_size, number_of_generations, dimensions, mutation_rate, final_mutation_rate, mutation_strength, final_mutation_strength, nTests = params
-    best_solutions = []
+def eval_GA(results: list[Solution], target_fnc):
+
+    solution_values = [sol.get_fitness() for sol in results]
+
+    # Basic Statistics
+    mean_value = np.mean(solution_values)
+    std_value = np.std(solution_values)
+    best_value = np.min(solution_values)
+    worst_value = np.max(solution_values)
+
+    print(f"Mean of solutions: {mean_value}")
+    print(f"Standard deviation of solutions: {std_value}")
+    print(f"Best solution found: {best_value}")
+    print(f"Worst solution found: {worst_value}")
+
+    # plot_fitness_classification(classify_fitness(results, target_fnc))
+
+    # # Visualization
+    # plt.hist(solution_values, bins=30, alpha=0.75, color='blue')
+    # plt.title('Distribution of solution values')
+    # plt.xlabel('Objective function value')
+    # plt.ylabel('Frequency')
+    # plt.show()
+
+
+# def conversion_visualization(trajectories: list[list[float]]) -> None:
+#     # Visualize the convergence
+#     for trajectory in trajectories:
+#         plt.plot(trajectory, alpha=0.5, color='blue')
+
+#     plt.title('Genetic Algorithm Convergence')
+#     plt.xlabel('Generation')
+#     plt.ylabel('Best solution value')
+#     plt.show()
+
+
+def _evolve(nIterations, pop_size, mutation_rate, target_function, dimensions,
+            next_generation, final_rate, on_generation=None, on_population=None):
+    if nIterations < 1:
+        raise ValueError("At least one generation is required")
+    if not (0 <= mutation_rate <= 1 and 0 <= final_rate <= 1):
+        raise ValueError("Mutation rates must be between 0 and 1")
+    population = initialization(pop_size, nDimensions=dimensions, target_fnc=target_function)
+    if on_population is not None:
+        on_population(0, population)
+    history = []
+    for generation, rate in enumerate(np.linspace(mutation_rate, final_rate, nIterations), 1):
+        population = next_generation(population, rate, pop_size, target_function)
+        best = find_best(population)
+        history.append(best.get_fitness())
+        if on_population is not None:
+            on_population(generation, population)
+        if on_generation is not None:
+            on_generation(generation, best)
+        else:
+            print(f"{generation}. Generation -->> Fitness --> {history[-1]}")
+    return best, history
+
+
+def genetic_algorithm(*, nIterations: int, pop_size: int, mutation_rate: float,
+                      target_function: int, dimensions: int, on_generation=None, on_population=None) -> tuple[Solution, list[float]]:
+    return _evolve(nIterations, pop_size, mutation_rate, target_function, dimensions,
+                   create_new_gen, mutation_rate, on_generation, on_population)
+
+
+def VARgenetic_algorithm(*, nIterations: int, pop_size: int, mutation_rate: float,
+                         final_mutation_rate: float, target_function: int,
+                         dimensions: int, on_generation=None, on_population=None) -> tuple[Solution, list[float]]:
+    return _evolve(nIterations, pop_size, mutation_rate, target_function, dimensions,
+                   VAR_create_new_gen, final_mutation_rate, on_generation, on_population)
+
+
+# def main() -> None:
+
+#     np.random.seed(10)
+
+#     solutions = []
+#     trajectories = []
+
+#     target_function = MCCORMICK
+#     population_size: int = 250
+#     number_of_generations: int = 500
+#     dimensions: int = 2
+#     mutation_rate: float = 0.1
+#     final_mutation_rate = 0.01
+#     nTests = 5
+
+#     start = time.time()
+#     for iteration in range(nTests):
+
+#         best_solution, best_solutions_per_generation = genetic_algorithm(
+#             nIterations=number_of_generations,
+#             pop_size=population_size,
+#             mutation_rate=mutation_rate,
+#             target_function=target_function,
+#             dimensions=dimensions,
+#         )
+
+#         # best_solution, best_solutions_per_generation = VARgenetic_algorithm(
+#         #     nIterations=number_of_generations,
+#         #     pop_size=population_size,
+#         #     mutation_rate=mutation_rate,
+#         #     final_mutation_rate=final_mutation_rate,
+#         #     target_function=target_function,
+#         #     dimensions=dimensions,
+#         # )
+
+#         print(f"{iteration+1}. Best solution: {best_solution}")
+
+#         solutions.append(best_solution)
+#         trajectories.append(best_solutions_per_generation)
+#     end = time.time()
+
+#     eval_GA(solutions, target_function)
+
+#     conversion_visualization(trajectories)
+
+#     timer(end-start)
+
+def run_ga(benchmark, population_size, number_of_generations, dimensions, mutation_rate, nTests):
+    if nTests < 1:
+        raise ValueError("At least one test is required")
+    solutions = []
+    trajectories = []
     for iteration in range(nTests):
-        best_solution, best_solutions_per_generation = msGA(
+        best_solution, best_solutions_per_generation = genetic_algorithm(
             nIterations=number_of_generations,
             pop_size=population_size,
             mutation_rate=mutation_rate,
-            final_mutation_rate=final_mutation_rate,
-            ms_rate=mutation_strength,
-            final_ms_rate=final_mutation_strength,
             target_function=benchmark,
             dimensions=dimensions,
         )
-        best_solutions.append(best_solution)
-    return benchmark, best_solutions
+        solutions.append(best_solution)
+        trajectories.append(best_solutions_per_generation)
+    return solutions, trajectories
 
 def run_operations():
     config_path = os.path.join(os.path.dirname(__file__), 'config', 'user_inputs.json')
-    results_path = os.path.join(os.path.dirname(__file__), 'config', 'results.json')
 
     with open(config_path, "r") as f:
         user_inputs = json.load(f)
 
     benchmarks = user_inputs["benchmarks"]
-    population_size = user_inputs["population_size"]
-    number_of_generations = user_inputs["number_of_generations"]
-    dimensions = user_inputs["dimensions"]
-    mutation_rate = user_inputs["mutation_rate"]
-    final_mutation_rate = user_inputs["final_mutation_rate"]
-    mutation_strength = user_inputs["mutation_strength"]
-    final_mutation_strength = user_inputs["final_mutation_strength"]
-    nTests = user_inputs["nTests"]
+    population_size = int(user_inputs["population_size"])
+    number_of_generations = int(user_inputs["number_of_generations"])
+    dimensions = int(user_inputs["dimensions"])
+    mutation_rate = float(user_inputs["mutation_rate"])  # Garantir que seja float
+    nTests = int(user_inputs["nTests"])
 
-    benchmark_map = {
-        "RASTRIGIN": RASTRIGIN,
-        "ACKLEY": ACKLEY,
-        "SPHERE": SPHERE,
-        "EASOM": EASOM,
-        "MCCORMICK": MCCORMICK
-    }
-
-    all_results = []
-
-    # Preparar parâmetros para multiprocessing
-    params_list = [
-        (benchmark_map[benchmark], population_size, number_of_generations, dimensions, mutation_rate, final_mutation_rate, mutation_strength, final_mutation_strength, nTests)
-        for benchmark in benchmarks
-    ]
-
-    with multiprocessing.Pool() as pool:
-        results = pool.map(run_ga, params_list)
-
-    for benchmark, best_solutions in results:
-        benchmark_name = [k for k, v in benchmark_map.items() if v == benchmark][0]
-        benchmark_results = []
-        solution_values = [sol.get_fitness() for sol in best_solutions]
-        best_solutions_sorted = sorted(best_solutions, key=lambda x: x.get_fitness())
-        
-        for i, solution in enumerate(best_solutions):
-            benchmark_results.append({
-                "test_number": i + 1,
-                "best_solution": str(solution)
-            })
-
-        # Calcular e armazenar estatísticas finais
-        benchmark_results.append({
-            "summary": {
-                "median_value": float(np.median(solution_values)),
-                "std_value": float(np.std(solution_values)),
-                "best_genes": best_solutions_sorted[0].get_genes().tolist(),
-                "best_value": float(np.min(solution_values)),
-                "worst_value": float(np.max(solution_values))
-            }
-        })
-        
-        all_results.append({
-            "benchmark_name": benchmark_name,
-            "results": benchmark_results
-        })
-
-    with open(results_path, "w") as f:
-        json.dump(all_results, f, indent=4)
-
-def clear_user_inputs():
-    config_path = os.path.join(os.path.dirname(__file__), 'config', 'user_inputs.json')
-    with open(config_path, "w") as f:
-        json.dump({}, f)
+    targets = {"RASTRIGIN": RASTRIGIN, "ACKLEY": ACKLEY, "SPHERE": SPHERE,
+               "EASOM": EASOM, "MCCORMICK": MCCORMICK}
+    if not benchmarks or any(name not in targets for name in benchmarks):
+        raise ValueError("Select at least one valid benchmark")
+    for benchmark in benchmarks:
+        solutions, trajectories = run_ga(targets[benchmark], population_size, number_of_generations, dimensions, mutation_rate, nTests)
+        eval_GA(solutions, targets[benchmark])
+        # conversion_visualization(trajectories)
 
 def main() -> None:
-    subprocess.run(["python", os.path.join(os.path.dirname(__file__), 'UI', 'interface.py')])
+    from UI.interface import serve
+    serve()
 
-    config_path = os.path.join(os.path.dirname(__file__), 'config', 'user_inputs.json')
-    # Verifica se o arquivo user_inputs.json foi criado
-    if not os.path.exists(config_path) or os.stat(config_path).st_size == 0:
-        print("User input was not provided. Exiting the program.")
-        return
-
-    run_operations()
-    
-    # Abrir a interface de resultados
-    subprocess.run(["python", os.path.join(os.path.dirname(__file__), 'UI', 'results_interface.py')])
-
-    # Limpar o conteúdo de user_inputs.json
-    clear_user_inputs()
 
 if __name__ == "__main__":
-    multiprocessing.set_start_method('spawn')  # Necessário para compatibilidade no Windows
     main()
+
 
 
 # -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -271,7 +323,7 @@ def teste0():
 
 
 def variacao_mut():
-    
+
     np.random.seed(10)
 
     solutions = []
@@ -311,11 +363,11 @@ def variacao_mut():
         solutions.append(best_solution)
         trajectories.append(best_solutions_per_generation)
 
-    eval_GA(solutions)
+    eval_GA(solutions, RASTRIGIN)
 
-    # conversion_visualization(trajectories)    
+    # conversion_visualization(trajectories)
 
 
-if __name__ == "__main__":
-    main()
-    # variacao_mut()
+# if __name__ == "__main__":
+#     main()
+#     # variacao_mut()

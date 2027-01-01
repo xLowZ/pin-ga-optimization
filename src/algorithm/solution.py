@@ -5,10 +5,15 @@ sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
 import numpy as np
 from benchmark.functions import TARGET_FUNCTIONS
-# from utils import BOUNDS, LOWER, HIGHER
+from utils import BOUNDS, MCCORMICK
 
-# def scaled_fitness(value):
-#     return -np.log(value + 1e-12)  
+
+def limits(target_fnc):
+    bounds = BOUNDS[target_fnc]
+    if target_fnc == MCCORMICK:
+        return np.asarray(bounds).T
+    return bounds
+
 
 class Solution:
     """
@@ -19,8 +24,9 @@ class Solution:
 
 
     def __init__(self, genes: list[float|int]) -> None:
-        self.__chromosome = np.array(genes)
-        self.__fitness_value = 10_000
+        self.__chromosome = np.array(genes, dtype=float)
+        self.__fitness_value = float("inf")
+        self.__target = None
         
 
     # -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -34,11 +40,9 @@ class Solution:
             fnc_repr (int): Target function representation.
             fast (bool, optional): Whether to perform the faster version or the safe version of the selected function. Defaults to True.
         """
-        # if np.any((self.__chromosome <= BOUNDS[fnc_repr][LOWER]) | (self.__chromosome >=BOUNDS[fnc_repr][HIGHER])):
-        #     self.__chromosome = np.array([np.random.uniform(low=BOUNDS[fnc_repr][LOWER], high=BOUNDS[fnc_repr][HIGHER])])
-        # self.__fitness_value = scaled_fitness(value)
-        self.__fitness_value = TARGET_FUNCTIONS[fnc_repr](self.__chromosome, fast=fast)
-            
+        value = TARGET_FUNCTIONS[fnc_repr](self.__chromosome, fast=fast)
+        self.__fitness_value = value
+        self.__target = fnc_repr
 
     # -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     # --- Fitness getter ---
@@ -62,29 +66,21 @@ class Solution:
         Returns:
             Chromosome array.
         """
-        return self.__chromosome
+        return self.__chromosome.copy()
     
     
     # -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     # --- Mutation function ---
 
-    def mutate(self, mutation_strength: float = 0.2) -> None:
-        """
-            Apply Gaussian mutation to the solution.
-
-        Args:
-            mutation_strength (float): Standard deviation of the Gaussian distribution.
-        """
-        
-        for i in range(len(self.__chromosome)):
-            self.__chromosome[i] += np.random.normal(0, mutation_strength)
-        
-        # Normal
-        # for i in range(len(self.__chromosome)):
-        #     self.__chromosome[i] += np.random.rand()
-        # mutation_vector = np.random.rand(len(self.__chromosome)) < mutation_strength
-        # self.__chromosome[mutation_vector] += np.random.normal(0, 1, sum(mutation_vector))
-
+    def mutate(self, mutation_strength: float = 0.5, *, target_fnc=None) -> None:
+        """Apply Gaussian noise and refresh fitness when the benchmark is known."""
+        target = self.__target if target_fnc is None else target_fnc
+        genes = self.__chromosome + np.random.normal(0, mutation_strength, len(self))
+        if target is None:
+            self.__chromosome = genes
+            return
+        self.__chromosome = np.clip(genes, *limits(target))
+        self.calc_fitness(target)
 
     # -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
     # --- Class info + Dunder methods ---
@@ -111,4 +107,3 @@ class Solution:
             Return the number of dimensions of a Solution.
         """
         return len(self.__chromosome)
-    
